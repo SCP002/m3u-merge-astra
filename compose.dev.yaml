@@ -3,6 +3,8 @@ services:
     build:
       context: .
       dockerfile: .devcontainer/Dockerfile
+      args:
+        GOPROXY: ${GOPROXY:-https://goproxy.cn|https://goproxy.io|direct}
     image: m3u-merge-astra-dev
     init: true
     command: sleep infinity
@@ -15,6 +17,7 @@ services:
       - ${ASTRA_BIN:-astra_bin}:/workspace/.dev:cached
     environment:
       - CLAUDE_CONFIG_DIR=/root/.claude
+      - GOPROXY=${GOPROXY:-https://goproxy.cn|https://goproxy.io|direct}
     cap_add:
       - SYS_PTRACE
     security_opt:

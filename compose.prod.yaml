@@ -4,6 +4,7 @@ services:
       context: .
       args:
         ASTRA_URL: ${ASTRA_URL:-https://astra.cesbo.com/latest}
+        GOPROXY: ${GOPROXY:-https://goproxy.cn|https://goproxy.io|direct}
     image: m3u-merge-astra
     init: true
     restart: unless-stopped
