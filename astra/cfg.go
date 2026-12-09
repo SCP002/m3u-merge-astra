@@ -13,9 +13,10 @@ import (
 
 // Cfg represents astra config.
 type Cfg struct {
-	Categories []Category `json:"categories"`
-	Streams    []Stream   `json:"make_stream"`
-	GID        int        `json:"gid"` // Counter used to generate IDs.
+	Categories []Category     `json:"categories"`
+	Streams    []Stream       `json:"make_stream"`
+	GID        int            `json:"gid"`    // Counter used to generate IDs.
+	Unknown    jsontext.Value `json:",embed"` // All unknown fields go here.
 }
 
 // Category represents category for groups of astra streams.
