@@ -2,6 +2,9 @@
 
 FROM golang:1.27.3-bookworm AS build
 
+ARG GOPROXY=https://proxy.golang.org,direct
+ENV GOPROXY=${GOPROXY}
+
 WORKDIR /src
 
 COPY go.mod go.sum ./
