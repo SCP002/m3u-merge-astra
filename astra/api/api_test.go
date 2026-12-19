@@ -3,6 +3,7 @@ package api
 import (
 	"bytes"
 	"encoding/json/v2"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -257,5 +258,41 @@ func TestSetErrors(t *testing.T) {
 			err = apiHandler.SetCategory(-1, astra.Category{Name: "Category 1"})
 			assert.ErrorContains(t, err, tt.wantErr)
 		})
+	}
+}
+
+func TestRequestTimeout(t *testing.T) {
+	started := make(chan struct{}, 1)
+	release := make(chan struct{})
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		select {
+		case started <- struct{}{}:
+		default:
+		}
+		select {
+		case <-r.Context().Done():
+		case <-release:
+		}
+	}))
+	defer srv.Close()
+	defer close(release)
+
+	const timeout = time.Millisecond * 100
+	log := logger.New(logger.FatalLevel, os.Stderr)
+	httpClient := network.NewHTTPClient(timeout)
+	apiHandler := NewHandler(log, httpClient, srv.URL, apitest.User, apitest.Password)
+
+	start := time.Now()
+	_, err := apiHandler.FetchCfg()
+
+	require.Error(t, err)
+	var netErr net.Error
+	require.ErrorAs(t, err, &netErr)
+	assert.True(t, netErr.Timeout())
+	assert.Less(t, time.Since(start), time.Second*2)
+	select {
+	case <-started:
+	case <-time.After(time.Second):
+		t.Fatal("API request did not reach the server")
 	}
 }

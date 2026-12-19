@@ -10,6 +10,8 @@ import (
 	"m3u-merge-astra/util/logger"
 	"m3u-merge-astra/util/network"
 	"net"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"testing"
@@ -277,4 +279,56 @@ func TestRunDisableDeadInputs(t *testing.T) {
 	astraCfg2, err := apiHandler.FetchCfg()
 	assert.NoError(t, err)
 	assert.Exactly(t, astraCfg, astraCfg2, "should not add disabled input again and disable it twice")
+}
+
+func TestRunM3UTimeout(t *testing.T) {
+	log := logger.New(logger.FatalLevel, os.Stderr)
+
+	programCfgPath := filepath.Join(t.TempDir(), "m3u-merge-astra-main-test.yaml")
+	_, _, err := cfg.Init(log, programCfgPath)
+	require.NoError(t, err)
+
+	cfgBytes, err := os.ReadFile(programCfgPath)
+	require.NoError(t, err)
+	const oldTimeout = "\n  resp_timeout: 10s\n"
+	const newTimeout = "\n  resp_timeout: 100ms\n"
+	require.Contains(t, string(cfgBytes), oldTimeout)
+	cfgBytes = bytes.Replace(cfgBytes, []byte(oldTimeout), []byte(newTimeout), 1)
+	require.NoError(t, os.WriteFile(programCfgPath, cfgBytes, 0644))
+
+	started := make(chan struct{}, 1)
+	release := make(chan struct{})
+	m3uSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		select {
+		case started <- struct{}{}:
+		default:
+		}
+		select {
+		case <-r.Context().Done():
+		case <-release:
+		}
+	}))
+	defer m3uSrv.Close()
+	defer close(release)
+
+	astraSrv := apitest.NewServer(t)
+	flags := cli.Flags{
+		Noninteractive: true,
+		ProgramCfgPath: programCfgPath,
+		M3UPath:        m3uSrv.URL,
+		AstraAddr:      astraSrv.URL,
+		AstraUser:      apitest.User,
+		AstraPwd:       apitest.Password,
+	}
+
+	start := time.Now()
+	err = run(log, flags)
+
+	require.Error(t, err)
+	assert.Less(t, time.Since(start), time.Second*2)
+	select {
+	case <-started:
+	case <-time.After(time.Second):
+		t.Fatal("M3U request did not reach the server")
+	}
 }

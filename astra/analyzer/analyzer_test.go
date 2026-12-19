@@ -1,6 +1,7 @@
 package analyzer
 
 import (
+	"context"
 	"encoding/json/v2"
 	"net"
 	"net/http"
@@ -211,4 +212,82 @@ func TestCheckInFlightResponses(t *testing.T) {
 	// Blocked reader is reported by goleak in TestMain.
 	_, err := analyzer.Check(time.Millisecond, 1, "http://url")
 	assert.NoError(t, err)
+}
+
+func TestCheckStopsWhenAnalyzerDoesNotRead(t *testing.T) {
+	release := make(chan struct{})
+	server := newHandlerServer(t, func(conn *websocket.Conn) {
+		// Accept the WebSocket and stop reading without responding.
+		<-release
+	})
+	t.Cleanup(func() { close(release) })
+
+	// A message larger than the socket buffers blocks WriteMessage until the deadline.
+	largeURL := "http://" + strings.Repeat("a", 16<<20)
+	analyzer := New(logger.New(logger.FatalLevel, os.Stderr), server.Listener.Addr().String(), time.Second)
+
+	start := time.Now()
+	result, err := analyzer.Check(time.Millisecond*200, 1, largeURL)
+
+	require.ErrorContains(t, err, "Send start request")
+	assert.Exactly(t, Result{}, result)
+	assert.Less(t, time.Since(start), time.Second*2, "write must be bounded by the watch deadline")
+}
+
+func TestCheckSilentAnalyzer(t *testing.T) {
+	stopCh := make(chan stopReq, 1)
+	server := newHandlerServer(t, func(conn *websocket.Conn) {
+		var start startReq
+		_, startBytes, err := conn.ReadMessage()
+		if err != nil || json.Unmarshal(startBytes, &start) != nil || start.Cmd != "start" {
+			return
+		}
+		var stop stopReq
+		_, stopBytes, err := conn.ReadMessage()
+		if err == nil && json.Unmarshal(stopBytes, &stop) == nil {
+			stopCh <- stop
+		}
+	})
+
+	analyzer := New(logger.New(logger.FatalLevel, os.Stderr), server.Listener.Addr().String(), time.Second)
+	result, err := analyzer.Check(time.Millisecond*100, 1, "http://silent")
+
+	require.NoError(t, err)
+	assert.Exactly(t, Result{}, result)
+	select {
+	case stop := <-stopCh:
+		assert.Exactly(t, "stop", stop.Cmd)
+	case <-time.After(time.Second):
+		t.Fatal("analyzer did not receive the stop request after the watch deadline")
+	}
+}
+
+func TestCheckContextCanceled(t *testing.T) {
+	stopCh := make(chan stopReq, 1)
+	server := newHandlerServer(t, func(conn *websocket.Conn) {
+		var start startReq
+		_, startBytes, err := conn.ReadMessage()
+		if err != nil || json.Unmarshal(startBytes, &start) != nil || start.Cmd != "start" {
+			return
+		}
+		var stop stopReq
+		_, stopBytes, err := conn.ReadMessage()
+		if err == nil && json.Unmarshal(stopBytes, &stop) == nil {
+			stopCh <- stop
+		}
+	})
+
+	ctx, cancel := context.WithCancel(context.Background())
+	time.AfterFunc(time.Millisecond*50, cancel)
+	analyzer := New(logger.New(logger.FatalLevel, os.Stderr), server.Listener.Addr().String(), time.Second)
+	result, err := analyzer.CheckContext(ctx, time.Second*5, 1, "http://silent")
+
+	require.ErrorIs(t, err, context.Canceled)
+	assert.Exactly(t, Result{}, result)
+	select {
+	case stop := <-stopCh:
+		assert.Exactly(t, "stop", stop.Cmd)
+	case <-time.After(time.Second):
+		t.Fatal("analyzer did not receive the stop request after cancellation")
+	}
 }

@@ -2,6 +2,7 @@ package main
 
 import (
 	"fmt"
+	"net/http"
 	"os"
 	"time"
 
@@ -165,14 +166,20 @@ func run(log *logger.Logger, flags cli.Flags) error {
 	if len(cfg.Streams.DisableStreamInputsByRxList) > 0 {
 		modifiedStreams = astraProcessor.DisableInputsByRx(modifiedStreams)
 	}
-	if cfg.Streams.RemoveDeadInputs {
-		httpClient := network.NewHTTPClient(cfg.Streams.InputRespTimeout)
-		analyzer := analyzer.New(log, cfg.Streams.AnalyzerAddr, cfg.Streams.InputRespTimeout)
-		modifiedStreams = astraProcessor.RemoveDeadInputs(httpClient, analyzer, modifiedStreams)
-	} else if cfg.Streams.DisableDeadInputs {
-		httpClient := network.NewHTTPClient(cfg.Streams.InputRespTimeout)
-		analyzer := analyzer.New(log, cfg.Streams.AnalyzerAddr, cfg.Streams.InputRespTimeout)
-		modifiedStreams = astraProcessor.DisableDeadInputs(httpClient, analyzer, modifiedStreams)
+	if cfg.Streams.RemoveDeadInputs || cfg.Streams.DisableDeadInputs {
+		// Only the dependency selected by use_analyzer is needed; the other argument passed below is nil.
+		var httpClient *http.Client
+		var inputAnalyzer analyzer.Analyzer
+		if cfg.Streams.UseAnalyzer {
+			inputAnalyzer = analyzer.New(log, cfg.Streams.AnalyzerAddr, cfg.Streams.InputRespTimeout)
+		} else {
+			httpClient = network.NewHTTPClient(cfg.Streams.InputRespTimeout)
+		}
+		if cfg.Streams.RemoveDeadInputs {
+			modifiedStreams = astraProcessor.RemoveDeadInputs(httpClient, inputAnalyzer, modifiedStreams)
+		} else {
+			modifiedStreams = astraProcessor.DisableDeadInputs(httpClient, inputAnalyzer, modifiedStreams)
+		}
 	}
 	if !slice.IsAllEmpty(cfg.Streams.NameToInputHashMap, cfg.Streams.GroupToInputHashMap,
 		cfg.Streams.InputToInputHashMap) {
