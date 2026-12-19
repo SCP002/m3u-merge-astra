@@ -1,4 +1,3 @@
-/.claude/
 /.dev/
 /.devcontainer/
 /.dockerignore
@@ -7,7 +6,6 @@
 /.github/
 /.gitignore
 /.vscode/
-/CLAUDE.md
 /Dockerfile
 /build/
 /compose.dev.yaml

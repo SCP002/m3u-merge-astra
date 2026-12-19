@@ -1,9 +1,6 @@
 # Build output
 /build/
 
-# Claude Code (personal settings)
-/.claude/settings.local.json
-
 # ASTRA_BIN for /workspace/.dev mount
 /.env
 
